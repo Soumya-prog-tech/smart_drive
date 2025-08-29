@@ -1,35 +1,16 @@
-import React, { useState, useEffect, useCallback, useRef, createContext, useContext } from 'react';
+import React, { useState, useEffect, useCallback } from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import { api } from "../services/api";
+import { decryptMetadata, decryptFile } from "../services/crypto";
+import { Loader2, AlertCircle, FileText, Download, X } from "lucide-react";
 
-// --- Service Imports ---
-// Make sure the paths are correct for your project structure.
-import { api } from '../services/api';
-import { deriveKeyFromPassword, decryptMetadata, decryptFile } from '../services/crypto';
-
-
-// --- React Components ---
-
-// 1. Auth Context
-const AuthContext = createContext(null);
-
-// 2. FileIcon Component
-const FileIcon = ({ contentType }) => {
-  return (
-    <svg xmlns="http://www.w3.org/2000/svg" className="h-12 w-12 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-    </svg>
-  );
-};
-
-// 3. FileGrid Component
-
-// 5. FileViewerModal Component (UPDATED)
 const FileViewerModal = ({ file, onClose, encryptionKey }) => {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState("");
   const [decryptedContentUrl, setDecryptedContentUrl] = useState(null);
   const [isText, setIsText] = useState(false);
   const [isImage, setIsImage] = useState(false);
-  const [textContent, setTextContent] = useState('');
+  const [textContent, setTextContent] = useState("");
 
   const decryptAndLoadFile = useCallback(async () => {
     if (!file || !encryptionKey) return;
@@ -42,51 +23,38 @@ const FileViewerModal = ({ file, onClose, encryptionKey }) => {
 
     try {
       const response = await api.get(`/files/download/${file.id}`);
-      const { download_url, encrypted_metadata, metadata_iv, file_iv } = response.data;
-      const metadata = await decryptMetadata(encrypted_metadata, encryptionKey, JSON.parse(metadata_iv));
+      const { download_url, encrypted_metadata, metadata_iv, file_iv } =
+        response.data;
+      const metadata = await decryptMetadata(
+        encrypted_metadata,
+        encryptionKey,
+        JSON.parse(metadata_iv)
+      );
       const fileResponse = await fetch(download_url);
       const encryptedFileBuffer = await fileResponse.arrayBuffer();
-      const decryptedFile = await decryptFile(encryptedFileBuffer, encryptionKey, JSON.parse(file_iv));
+      const decryptedFile = await decryptFile(
+        encryptedFileBuffer,
+        encryptionKey,
+        JSON.parse(file_iv)
+      );
 
-      // --- FIX START ---
-      // Infer mime type from filename if not present in metadata. This helps browsers
-      // display files like PDFs inline instead of downloading them. Note that complex
-      // formats like .docx or .xlsx may still be downloaded by the browser as it
-      // lacks a native viewer.
       let mimeType = metadata.mimeType;
-      const filename = metadata.original_filename || '';
+      const filename = metadata.original_filename || "";
       if (!mimeType && filename) {
-        const extension = filename.split('.').pop().toLowerCase();
-        switch (extension) {
-            case 'pdf':
-                mimeType = 'application/pdf';
-                break;
-            case 'docx':
-                mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-                break;
-            case 'pptx':
-                mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-                break;
-            case 'xlsx':
-                mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
-                break;
-            case 'csv':
-                mimeType = 'text/csv';
-                break;
-            case 'jpg':
-            case 'jpeg':
-                mimeType = 'image/jpeg';
-                break;
-            case 'png':
-                mimeType = 'image/png';
-                break;
-            case 'txt':
-                mimeType = 'text/plain';
-                break;
-        }
+        const extension = filename.split(".").pop().toLowerCase();
+        const mimeMap = {
+          pdf: "application/pdf",
+          docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+          pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+          csv: "text/csv",
+          jpg: "image/jpeg",
+          jpeg: "image/jpeg",
+          png: "image/png",
+          txt: "text/plain",
+        };
+        mimeType = mimeMap[extension] || "application/octet-stream";
       }
-      mimeType = mimeType || 'application/octet-stream'; // Final fallback
-      // --- FIX END ---
 
       if (mimeType.startsWith("text/")) {
         const decoder = new TextDecoder();
@@ -95,9 +63,7 @@ const FileViewerModal = ({ file, onClose, encryptionKey }) => {
       } else {
         const blob = new Blob([decryptedFile], { type: mimeType });
         setDecryptedContentUrl(URL.createObjectURL(blob));
-        if (mimeType.startsWith("image/")) {
-            setIsImage(true);
-        }
+        if (mimeType.startsWith("image/")) setIsImage(true);
       }
     } catch (err) {
       console.error("File viewing failed:", err);
@@ -110,40 +76,101 @@ const FileViewerModal = ({ file, onClose, encryptionKey }) => {
   useEffect(() => {
     decryptAndLoadFile();
     return () => {
-      if (decryptedContentUrl) {
-        URL.revokeObjectURL(decryptedContentUrl);
-      }
+      if (decryptedContentUrl) URL.revokeObjectURL(decryptedContentUrl);
     };
   }, [decryptAndLoadFile]);
 
   return (
-    // HIGHLIGHT: Darker backdrop and onClick to close modal when clicking outside the content.
-    <div className="fixed inset-0 bg-black bg-opacity-80 flex items-center justify-center z-50 p-4" onClick={onClose}>
-      {/* HIGHLIGHT: Wider max-width for better viewing and stopPropagation to prevent closing when clicking inside. */}
-      <div className="bg-white rounded-lg shadow-2xl w-full max-w-4xl h-full max-h-[90vh] flex flex-col" onClick={(e) => e.stopPropagation()}>
-        {/* HIGHLIGHT: Header with a light background for visual separation. */}
-        <header className="flex items-center justify-between p-3 border-b bg-gray-100 rounded-t-lg">
-            <h3 className="font-semibold text-gray-800 truncate pr-4" title={file.original_filename}>{file.original_filename || 'Loading...'}</h3>
-            <button onClick={onClose} className="text-gray-600 hover:text-gray-900 transition-colors p-1 rounded-full">
-                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                </svg>
+    <AnimatePresence>
+      <motion.div
+        key="modal"
+        className="fixed inset-0 z-50 flex flex-col bg-gray-900/80 backdrop-blur-sm"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={onClose}
+      >
+        {/* Header */}
+        <motion.header
+          initial={{ y: -20, opacity: 0 }}
+          animate={{ y: 0, opacity: 1 }}
+          className="flex-shrink-0 flex items-center justify-between p-4 text-white bg-gradient-to-r from-slate-900/90 to-slate-800/90 backdrop-blur-md shadow-lg"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <FileText size={22} className="flex-shrink-0 text-slate-300" />
+            <h3
+              className="font-semibold truncate max-w-[60vw]"
+              title={file.original_filename}
+            >
+              {file.original_filename || "Loading..."}
+            </h3>
+          </div>
+          <div className="flex items-center gap-3">
+            {decryptedContentUrl && !isText && (
+              <a
+                href={decryptedContentUrl}
+                download={file.original_filename}
+                className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-slate-100 text-sm font-medium transition"
+              >
+                <Download size={18} />
+                <span className="hidden sm:inline">Download</span>
+              </a>
+            )}
+            <button
+              onClick={onClose}
+              className="p-2 rounded-full bg-white/10 hover:bg-red-500/80 text-white transition"
+              aria-label="Close viewer"
+              title="Close"
+            >
+              <X size={22} />
             </button>
-        </header>
-        {/* HIGHLIGHT: Content area with a subtle background and centered content. */}
-        <div className="flex-grow overflow-auto p-4 flex items-center justify-center bg-gray-50 rounded-b-lg">
-          {isLoading && <p className="text-center text-gray-600">Loading and decrypting file...</p>}
-          {error && <p className="text-center text-red-600">{error}</p>}
-          {isText ? (
-            <pre className="whitespace-pre-wrap text-sm bg-white p-4 rounded w-full h-full">{textContent}</pre>
-          ) : isImage ? (
-            <img src={decryptedContentUrl} alt={file.original_filename} className="max-w-full max-h-full object-contain" />
-          ) : (
-            decryptedContentUrl && <iframe src={decryptedContentUrl} title="Decrypted File" className="w-full h-full border-none" />
+          </div>
+        </motion.header>
+
+        {/* Content */}
+        <motion.div
+          initial={{ scale: 0.98, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ delay: 0.1 }}
+          className="flex-grow flex items-center justify-center p-4 md:p-8 overflow-auto"
+          onClick={(e) => e.stopPropagation()}
+        >
+          {isLoading && (
+            <div className="flex flex-col items-center gap-2 text-white">
+              <Loader2 size={34} className="animate-spin" />
+              <span className="text-sm">Decrypting...</span>
+            </div>
           )}
-        </div>
-      </div>
-    </div>
+          {error && (
+            <div className="flex flex-col items-center gap-2 text-red-400">
+              <AlertCircle size={34} />
+              <span>{error}</span>
+            </div>
+          )}
+          {isText ? (
+            <pre className="whitespace-pre-wrap text-sm bg-slate-900 text-slate-100 p-6 rounded-xl max-w-5xl w-full h-full overflow-auto shadow-xl border border-slate-700">
+              {textContent}
+            </pre>
+          ) : isImage ? (
+            <motion.img
+              src={decryptedContentUrl}
+              alt={file.original_filename}
+              className="max-w-full max-h-full object-contain rounded-xl shadow-2xl cursor-zoom-in"
+              whileHover={{ scale: 1.02 }}
+            />
+          ) : (
+            decryptedContentUrl && (
+              <iframe
+                src={decryptedContentUrl}
+                title="Decrypted File"
+                className="w-full h-full max-w-6xl bg-white border-none rounded-xl shadow-2xl"
+              />
+            )
+          )}
+        </motion.div>
+      </motion.div>
+    </AnimatePresence>
   );
 };
 
